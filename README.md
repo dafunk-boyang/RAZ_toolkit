@@ -69,14 +69,19 @@ Also prints the students who met the time goal and the top 5 by session time.
 
 ### Individual Student Report (`I`)
 
-After printing the class roster, you select one or more students by index number. For each selected student the tool:
+After printing the class roster, you select one or more students by index number. For each selected student the tool generates **two pages** in the PDF:
 
+**Page 1 — Recent Performance**
 1. Scrapes all available activity history
 2. Filters to Listen, Read, Quiz, and Practice Recording events
 3. Separates leveled reader books from decodable phonics readers
 4. Computes a per-book chi-square p-value against the ideal reading cycle ratio
-5. Plots a bar chart of the 5 most recent books and a time-series line chart
-6. Assembles everything into a multi-page PDF
+5. Bar chart of the 5 most recent books by reading cycle quality
+6. Summary table of the 5 most recent leveled reader titles
+
+**Page 2 — Reading History**
+1. Line chart showing reading cycle quality trend over all recorded books
+2. (If applicable) Decodable reader section with a cycle-count table image and a data table of the 5 most recent decodable titles
 
 ## Project Structure
 

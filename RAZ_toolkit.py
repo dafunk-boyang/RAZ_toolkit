@@ -377,24 +377,32 @@ class Plots:
     def plot_tab(self, summary_df):
         """
         Renders the five most recent book titles and their cycle counts as a
-        table figure and saves it as a PNG file.
+        standalone table figure and saves it as 'tab.png'.
 
         :param summary_df: DataFrame with reading cycle summary data.
         """
         table_data = summary_df.transpose().iloc[:, :5]
-        tab = plt.table(
-            cellText=table_data.values[:-1],
-            rowLabels=table_data.index[:-1],
+        # Exclude the 'Date' row — only show cycle step counts
+        row_labels = table_data.index[:-1].tolist()
+        cell_values = table_data.values[:-1]
+        col_labels = [str(c) for c in table_data.columns]
+
+        fig, ax = plt.subplots(figsize=(10, 2.5))
+        ax.axis('off')
+        tab = ax.table(
+            cellText=cell_values,
+            rowLabels=row_labels,
+            colLabels=col_labels,
             cellLoc='center',
-            loc='right',
-            bbox=[0, -1, 1, 0.5],
-            colLabels=None
+            loc='center'
         )
         tab.auto_set_font_size(False)
-        plt.subplots_adjust(left=0.274, bottom=0.488, right=0.988, top=0.942)
+        tab.set_fontsize(10)
+        tab.auto_set_column_width(col=list(range(len(col_labels))))
         plt.tight_layout()
-        plt.savefig('tab.png')
+        plt.savefig('tab.png', bbox_inches='tight')
         plt.clf()
+        plt.close(fig)
 
 
 class ReportPDF(FPDF):
@@ -482,23 +490,36 @@ def student_data(username, password, teacher_name="Teacher"):
         driver.navigate_to_student_activity_page(num)
         cycle_data = driver.get_cycle_data()
 
+        student_name = names.iloc[num]['Name']
         handler = DataHandler()
         clean, decodable = handler.reading_cycle_cleaner(cycle_data)
         summaries = handler.summarize_titles(clean)
 
         visualizer = Plots()
         results_df = visualizer.calculate_chi_square_for_dataframe(summaries)
-        visualizer.plot_p_values(results_df, summaries, names.iloc[num]['Name'])
+        visualizer.plot_p_values(results_df, summaries, student_name)
 
+        # Page 1: bar chart of 5 most recent books + leveled reader summary table
         pdf.add_page()
-        pdf.set_font("Arial", "", 12)
+        pdf.set_font("Arial", "B", 14)
         pdf.set_xy(10, 10)
-        pdf.cell(len(names.iloc[num]['Name']) * 2.5, 6, names.iloc[num]['Name'], 1)
-        pdf.add_image('bar.png', w=150, x=30, y=10, h=150)
+        pdf.cell(0, 8, student_name)
+        pdf.add_image('bar.png', w=165, x=20, y=22, h=115)
         pdf.create_table(summaries[0:5])
+
+        # Page 2: line chart of reading quality over time + decodable reader section
+        pdf.add_page()
+        pdf.set_font("Arial", "B", 14)
+        pdf.set_xy(10, 10)
+        pdf.cell(0, 8, f"{student_name} \u2014 Reading History")
+        pdf.add_image('line.png', w=165, x=20, y=22, h=115)
 
         if len(decodable) > 0:
             decodable_summaries = handler.summarize_titles(decodable)
+            pdf.set_font("Arial", "B", 12)
+            pdf.cell(0, 8, "Decodable Reader Activity")
+            visualizer.plot_tab(decodable_summaries)
+            pdf.add_image('tab.png', w=165, x=20, y=pdf.get_y() + 4, h=55)
             pdf.create_table(decodable_summaries[0:5])
 
     print(names)
