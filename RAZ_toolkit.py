@@ -13,177 +13,187 @@ import numpy as np
 from fpdf import FPDF
 import time
 
+# Titles used in decodable phonics readers (used to separate decodable
+# books from leveled readers during activity data analysis)
+DECODABLE_TITLES = [
+    'Are You a Quitter?', 'Barb and Her Car', 'The Bee and the Flea', 'Big Bad Bat',
+    'Bob and Nell', 'Boxes and Foxes', 'Bub and the Nut', 'Chase and Chet', 'Chris the Chef',
+    'Click, Cluck, and Quack', 'The Clown Who Lost Her Smile', 'The Club', 'Dan the Tan Man',
+    'Did It Fit?', 'Don and Dots', 'The Fat Cat', 'A Fat Hat', 'Fixed', 'Fran Goes to the Prom',
+    'Fun at Branch Ranch', 'Get the Gag', 'Get the Pets', 'The Girl Who Twirled', 'Goats and Crows',
+    'Grand Slam Tennis', 'Have You Ever Seen a Fox?', 'Hot at the Dam', 'I Can Hop',
+    'Jake and Gail Go to Spain', 'Jazz with Jill', 'Jig, Jag, and Jog', 'Jill and Bill',
+    'JoJo Gets a Yo-Yo', 'Kate and Jake', 'The Kind Knight', 'The King Lost His Ring',
+    'Kit and Kim Are Kin', 'Lil, Sal, and Bill', 'The Mare and the Hare', 'Midge Gets a Pet',
+    'The Mutt and the Bug', 'My Pug Has Fun', 'Nan and Pap', 'A Nap and a Map', "Nat's Cat",
+    'The Nice Mice', 'No More Sad Tunes', 'Phone Photos', 'Planet Blip Blop', 'The Ramp',
+    'Red Hen and Rod Rat', 'The Robin', 'Rose the Mole', 'Sam and the Sap', 'The Shell Shop',
+    'The Show', 'Skating and Hopping', 'The Storm', 'Swiss Fun Run', 'A Tap and a Pat',
+    'Ten Pets', 'Thad and Thelma', 'The Pin with a Tin Fin', 'The Tot and the Pot',
+    'A Toy for Roy', 'Trip to the City', 'Vin and Val', 'Whisker Bill', 'Win a Wig',
+    'Wrap It Up', 'Yum, Yum Yams', 'The Zim-Zam Man'
+]
+
+
 class Driver:
 
     def __init__(self):
         """
-        Sets up a driver
+        Initializes the Selenium Chrome WebDriver.
         """
         self.run_number = 0
-
-        # Create a Chrome instance and set window size
         self.driver = webdriver.Chrome()
         self.driver.set_window_size(1294, 696)
 
     def login(self, username, password):
+        """
+        Navigates to the Kids A-Z login page and authenticates with the given credentials.
+
+        :param username: Reading A-Z account username.
+        :param password: Reading A-Z account password.
+        """
         self.username = username
         self.password = password
-        # find login input fields and input credentials
+
         try:
             self.driver.get("https://accounts.learninga-z.com/ng/member/login?siteAbbr=kaz")
             WebDriverWait(self.driver, 20).until(lambda x: x.find_element(By.NAME, "username"))
         except selenium.common.exceptions.TimeoutException:
-            print("Page Timed out, please try again")
+            print("Page timed out, please try again.")
+            return
 
         self.driver.find_element(By.NAME, "username").send_keys(username)
         self.driver.find_element(By.CSS_SELECTOR, ".password-input > .ng-untouched").send_keys(password)
         self.driver.find_element(By.CSS_SELECTOR, ".accounts-primary-btn > .mat-button-wrapper").click()
-        if self.driver.find_elements(By.XPATH, '//*[@id="alert-description"]/div[1]/i'):
-            print("Incorrect Username or Password")
-        else:
-            try:
-                WebDriverWait(self.driver, 10).until(
-                    lambda x: x.find_element(By.XPATH, '//*[@id="manageStudents"]/laz-popover-target/button'))
-                WebDriverWait(self.driver, 15).until(lambda x: x.find_element(By.ID, "onetrust-accept-btn-handler"))
-                if self.driver.find_element(By.XPATH, '//*[@id="onetrust-accept-btn-handler"]'):
-                    self.driver.find_element(By.XPATH, '//*[@id="onetrust-accept-btn-handler"]').click()
-            except selenium.common.exceptions.NoSuchElementException:
-                print("Could not find checkpoint element")
-        print("Web driver initialized")
 
-    def get_student_list(self):
-        self.driver.get("https://kidsa-z.com/main/Dashboard#!/overview")
+        if self.driver.find_elements(By.XPATH, '//*[@id="alert-description"]/div[1]/i'):
+            print("Incorrect username or password.")
+            return
+
         try:
             WebDriverWait(self.driver, 10).until(
                 lambda x: x.find_element(By.XPATH, '//*[@id="manageStudents"]/laz-popover-target/button'))
-        except selenium.common.exceptions.TimeoutException:
-            print("Timed out, please try again")
+            WebDriverWait(self.driver, 15).until(
+                lambda x: x.find_element(By.ID, "onetrust-accept-btn-handler"))
+            self.driver.find_element(By.XPATH, '//*[@id="onetrust-accept-btn-handler"]').click()
         except selenium.common.exceptions.NoSuchElementException:
-            print("Could not find checkpoint element")
+            print("Could not find cookie consent button.")
+
+        print("Web driver initialized.")
+
+    def get_student_list(self):
+        """
+        Navigates to the class dashboard and scrapes the roster of student names.
+
+        :return students: DataFrame with a single 'Name' column.
+        """
+        self.driver.get("https://kidsa-z.com/main/Dashboard#!/overview")
+
+        try:
+            WebDriverWait(self.driver, 10).until(
+                lambda x: x.find_element(By.XPATH, '//*[@id="manageStudents"]/laz-popover-target/button'))
+        except (selenium.common.exceptions.TimeoutException,
+                selenium.common.exceptions.NoSuchElementException):
+            print("Could not load student roster.")
+            return pd.DataFrame(columns=['Name'])
 
         self.driver.find_element(By.XPATH, '//*[@id="manageStudents"]/laz-popover-target/button').click()
-        page_source = self.driver.page_source
+        soup = BeautifulSoup(self.driver.page_source, 'html.parser')
 
-        # Parse the HTML using BeautifulSoup
-        soup = BeautifulSoup(page_source, 'html.parser')
-
-        # Find all 'a' tags with class 'dropdownNav_pageLabel'
         name_elements = soup.find_all('a', class_='dropdownNav_pageLabel')
         student_list = [element.get_text(strip=True).replace('Profile', '') for element in name_elements]
         students = pd.DataFrame(student_list, columns=['Name'])
 
-        print("Student list acquired")
+        print("Student list acquired.")
         return students
 
     def get_student_accuracy_data(self, names):
+        """
+        Iterates through each student and scrapes their skills accuracy data from
+        the class skill report page.
+
+        :param names: DataFrame of student names (from get_student_list).
+        :return names: Original DataFrame with an appended accuracy column dated today.
+        """
         self.driver.get('https://www.kidsa-z.com/main/classreports#!/class/skill/report')
-        sums = []
+        accuracies = []
 
         for name in names['Name']:
-            print(f"Processing: {name}")  # Debugging print statement
+            print(f"Processing: {name}")
 
             try:
-                students_dropdown = self.driver.find_element(By.XPATH,
-                                                        "//label[text()='Students']/ancestor::lib-drop-down-filter-groups-search//mat-form-field")
+                students_dropdown = self.driver.find_element(
+                    By.XPATH,
+                    "//label[text()='Students']/ancestor::lib-drop-down-filter-groups-search//mat-form-field"
+                )
                 students_dropdown.click()
-                # # Re-locate and click the dropdown for each student
-                # dropdown = WebDriverWait(self.driver, 15).until(
-                #     EC.element_to_be_clickable((By.CSS_SELECTOR, "class-reports-students-filter mat-select"))
-                # )
-                # time.sleep(0.1)
-                # dropdown.click()
-                  # Short delay to ensure dropdown is fully open
 
-
-                # Re-locate the options each time
                 options = WebDriverWait(self.driver, 10).until(
                     EC.presence_of_all_elements_located((By.CSS_SELECTOR, "span.mat-option-text"))
                 )
 
-
                 for option in options:
                     if option.text.strip() == name:
                         option.click()
-
-                        break  # Exit loop after clicking
+                        break
 
             except selenium.common.exceptions.TimeoutException:
-                print(f"Timeout when finding student filter dropdown for {name}")
-            #
-            # if not found:
-            #     print(f"Warning: {name} not found in dropdown!")
-            #     sums.append(None)
-            #     continue  # Skip to the next student
+                print(f"Timeout when finding student filter dropdown for {name}.")
 
-            # Wait for the page to update after selection
             try:
-                # Debugging statement, Some users were not locating the data table
                 try:
                     WebDriverWait(self.driver, 10).until(
                         EC.presence_of_element_located(
                             (By.XPATH, "//table[contains(@class, 'table-reportsTable')]//tr"))
                     )
-                    print("Table found and ready!")
-                except:
-                    print("Timeout: Table did not appear within the wait time!")
-                    sums.append(None)
+                except Exception:
+                    print(f"Timeout: skills table did not appear for {name}.")
+                    accuracies.append(None)
                     continue
 
-
-                # Scrape the table
-                page_source = self.driver.page_source
-                soup = BeautifulSoup(page_source, 'html.parser')
-
-                # Locate the table
+                soup = BeautifulSoup(self.driver.page_source, 'html.parser')
                 table = soup.find('table', {'class': 'table-data table-full table-reportsTable table-orion'})
-
-                # Extract column headers
                 headers = [th.text.strip() for th in table.find_all('th')]
 
-                # Extract table data
                 data = []
-                for row in table.find_all('tr')[1:]:  # Skip header row
+                for row in table.find_all('tr')[1:]:
                     row_data = [td.text.strip() for td in row.find_all('td')]
                     data.append(row_data)
+
             except selenium.common.exceptions.TimeoutException:
-                    print(f"Table not found for {name}. Skipping.")
-                    sums.append(None)
-                    continue
+                print(f"Skills table not found for {name}. Skipping.")
+                accuracies.append(None)
+                continue
 
-            # Create a DataFrame
             accuracy_data = pd.DataFrame(data, columns=headers)
-
-            # Compute accuracy and store it
-            sums.append(accuracy_data['Correct'].astype(int).sum() / accuracy_data['Total'].astype(int).sum())
-
-            # Format the 'Skill' column
             accuracy_data['Skill'] = accuracy_data['Skill'].apply(
                 lambda x: ' '.join(x.split('\n\n')[:-1]) if '\n\n' in x else x
             )
+            accuracies.append(
+                accuracy_data['Correct'].astype(int).sum() / accuracy_data['Total'].astype(int).sum()
+            )
 
-        # Add computed accuracies to names DataFrame
-        names['Overall Skills Accuracy'] = sums
-        accuracies = names
-        accuracies.rename(columns={'Overall Skills Accuracy': f'{datetime.date.today()}'}, inplace=True)
-
-        return accuracies
-
+        names[str(datetime.date.today())] = accuracies
+        return names
 
     def navigate_to_student_activity_page(self, student_num):
+        """
+        Navigates to the activity report for a specific student and sets the date
+        range to show all available data.
+
+        :param student_num: Integer index identifying the student in the dropdown.
+        """
         self.driver.get("https://www.kidsa-z.com/main/classreports#!/class/activity?subject=")
+
         if self.run_number > 0:
             self.driver.find_element(By.ID, "studentsDropDown").click()
             self.driver.find_element(By.ID, f'{student_num}-student-option').click()
             WebDriverWait(self.driver, 10).until(lambda x: x.find_element(By.ID, "studentData"))
-            if self.driver.find_element(By.XPATH, "//div/ul/li[3]/button"):
-                try:
-                    self.driver.find_element(By.XPATH, "//div/ul/li[3]/button").click()
-                    WebDriverWait(self.driver, 5).until(lambda x: x.find_element(By.ID, "studentData"))
-                except selenium.common.exceptions.NoSuchElementException:
-                    print(f"Could not find data element for student {student_num}")
-            else:
-                print(f"Student number {student_num} didn't have a lot of data")
-                self.run_number += 1
+            try:
+                self.driver.find_element(By.XPATH, "//div/ul/li[3]/button").click()
+                WebDriverWait(self.driver, 5).until(lambda x: x.find_element(By.ID, "studentData"))
+            except selenium.common.exceptions.NoSuchElementException:
+                print(f"Could not find data element for student {student_num}.")
         else:
             try:
                 WebDriverWait(self.driver, 30).until(lambda x: x.find_element(By.ID, "dateDropDown"))
@@ -196,148 +206,120 @@ class Driver:
                 WebDriverWait(self.driver, 30).until(lambda x: x.find_element(By.ID, "studentData"))
                 self.run_number += 1
             except selenium.common.exceptions.NoSuchElementException:
-                print(f"Could not find checkpoint element in student {student_num}")
+                print(f"Could not find activity data for student {student_num}.")
 
     def get_cycle_data(self):
         """
-        Scrapes data from given page
-        :param self: browser driver from the class initialization
-        :return df: dataframe scraped from site
+        Scrapes the student activity table from the current page.
+
+        :return df: DataFrame of the student's activity data.
         """
-        # read page source from selenium
-        page_source = self.driver.page_source
-
-        # Parse the HTML using BeautifulSoup
-        soup = BeautifulSoup(page_source, 'html.parser')
-
-        # Find the table with the ID "studentData"
+        soup = BeautifulSoup(self.driver.page_source, 'html.parser')
         table = soup.find('table', {'id': 'studentData'})
-
-        # Extract column headers
         headers = [th.text.strip() for th in table.find_all('th')]
 
-        # Extract rows
         data = []
-        for row in table.find_all('tr')[1:]:  # Skip the header row
+        for row in table.find_all('tr')[1:]:
             row_data = [td.text.strip() for td in row.find_all('td')]
             data.append(row_data)
 
-        # Create a Pandas DataFrame
-        df = pd.DataFrame(data, columns=headers)
-        return df
+        return pd.DataFrame(data, columns=headers)
 
     def get_weekly_readers(self):
+        """
+        Navigates to the class activity report and scrapes the past 7 days of data.
+
+        :return activity_data: DataFrame of weekly class activity.
+        """
         self.driver.get('https://www.kidsa-z.com/main/classreports#!/class/activity?subject=')
 
         try:
-            # Open dropdown
             self.driver.find_element(By.ID, 'dateDropDown').click()
-
-            # Locate "Last 7 Days"
             option_to_click = WebDriverWait(self.driver, 10).until(
-                EC.element_to_be_clickable((By.XPATH, "//span[@class='mat-option-text' and text()=' Last 7 Days ']"))
+                EC.element_to_be_clickable(
+                    (By.XPATH, "//span[@class='mat-option-text' and text()=' Last 7 Days ']"))
             )
-            # Click the option for "Last 7 Days"
             option_to_click.click()
-
-            # self.driver.find_element(By.XPATH, '//*[@id="mat-option-29"]/span').click()
-
             WebDriverWait(self.driver, 3).until(
-                    lambda x: x.find_element(By.XPATH, '//*[@id="classActivityTable"]'))
+                lambda x: x.find_element(By.XPATH, '//*[@id="classActivityTable"]'))
         except selenium.common.exceptions.TimeoutException:
-            print(f"Table not found.")
+            print("Weekly activity table not found.")
 
-        page_source = self.driver.page_source
-        # Parse the HTML using BeautifulSoup
-        soup = BeautifulSoup(page_source, 'html.parser')
-        # Find the div with the specified class
+        soup = BeautifulSoup(self.driver.page_source, 'html.parser')
         table = soup.find('table', {'class': 'table-data'})
-        if table:
-            # Extract column headers
-            headers = [th.text.strip() for th in table.find_all('th')]
-            # Extract rows
-            data = []
-            for row in table.find_all('tr')[1:]:  # Skip the header row
-                row_data = [td.text.strip() for td in row.find_all('td')]
-                data.append(row_data)
-        else:
+
+        if not table:
             print("Table not found.")
+            return pd.DataFrame()
 
-        activity_data = pd.DataFrame(data, columns=headers)
+        headers = [th.text.strip() for th in table.find_all('th')]
+        data = []
+        for row in table.find_all('tr')[1:]:
+            row_data = [td.text.strip() for td in row.find_all('td')]
+            data.append(row_data)
 
-        return activity_data
+        return pd.DataFrame(data, columns=headers)
 
     def quit(self):
         """
-        Quits web driver
+        Closes the WebDriver session.
         """
         self.driver.quit()
-        pass
 
 
 class DataHandler:
 
     def reading_cycle_cleaner(self, dirty_data):
         """
-        Cleans dataframe of superfluous instances to our analysis.
-        :param dirty_data: Uncleaned data from the site.
-        :return clean_data: Data needed for analysis, clean of newline tags and other junk.
+        Filters activity data down to the interaction types that constitute a
+        complete reading cycle (Listen, Read, Quiz, Practice Recording) and
+        separates decodable phonics readers from leveled readers.
+
+        :param dirty_data: Raw activity DataFrame from the site.
+        :return clean_data: Leveled reader interactions with junk columns removed.
+        :return filtered_data: Decodable reader interactions.
         """
         cycle_targets = ['Listen', 'Read', 'Quiz', 'Practice Recording']
-        cycle_instances = dirty_data[dirty_data['Type'].isin(
-            cycle_targets)]  # & (                               # cleaned up superfluous statements
-        # (dirty_data['Location'] == 'Reading Room') | (dirty_data['Location'] == 'Level Up!'))]
+        cycle_instances = dirty_data[dirty_data['Type'].isin(cycle_targets)]
         clean_data = cycle_instances.copy()
         clean_data['Title'] = clean_data['Title'].str.split('\n').str[0]
-        # clean_data = clean_data[clean_data.duplicated(subset='Title', keep=False)].copy()
         clean_data.drop(columns=['Info', 'Stars'], inplace=True)
 
-        # mask for decodables
-        mask = clean_data['Title'].isin(title_all)
-        # Filter the DataFrame using the mask to get rows where 'Title' is in title_all
+        mask = clean_data['Title'].isin(DECODABLE_TITLES)
         filtered_data = clean_data[mask]
-        # drop masked data
         clean_data = clean_data.drop(clean_data[mask].index)
 
         return clean_data, filtered_data
 
     def summarize_titles(self, dataframe):
         """
-        Summarizes the interaction data from the RAZ site into key interactions per book title.
-        :param dataframe: DataFrame from the site (hopefully has been passed through the cleaner).
-        :return summary_df: Summary data per each book title.
+        Aggregates per-interaction activity data into per-title counts of each
+        reading cycle step, keeping the most recent date for each title.
+
+        :param dataframe: Cleaned activity DataFrame (from reading_cycle_cleaner).
+        :return summary_df: DataFrame indexed by book title with columns for
+                            Listen, Read, Quiz, Practice Recording, and Date.
         """
-
-        # Select relevant columns
-        selected_columns = ['Title', 'Type', 'Date']  # Add 'Date' column
-        selected_data = dataframe[selected_columns]
-
-        # Initialize a dictionary to store results
+        selected_data = dataframe[['Title', 'Type', 'Date']]
         title_summary = {}
 
-        # Iterate through the data and count occurrences of each type for each title
         for _, row in selected_data.iterrows():
             title = row['Title']
             current_type = row['Type']
-            current_date = row['Date']  # New: get the current date
+            current_date = row['Date']
 
-            # If the title is not in the summary dictionary, add it
             if title not in title_summary:
                 title_summary[title] = {
                     'Listen': 0,
                     'Read': 0,
                     'Quiz': 0,
                     'Practice Recording': 0,
-                    'Date': '2020-01-01'  # Initialize date with a default value
+                    'Date': '2020-01-01'
                 }
 
-            # Increment the count for the current type
             title_summary[title][current_type] += 1
-
-            # Update the date if it's more recent
             title_summary[title]['Date'] = current_date
 
-        # Create a DataFrame from the summary dictionary
         summary_df = pd.DataFrame.from_dict(title_summary, orient='index')
         summary_df.sort_values(by='Date', ascending=False, inplace=True)
         summary_df['Date'] = pd.to_datetime(summary_df['Date']).dt.date
@@ -345,37 +327,38 @@ class DataHandler:
         return summary_df
 
 
-# From 502 Project
-# known in file structure as visualizer.py
 class Plots:
+    """Statistical visualization helpers for RAZ reading cycle data."""
 
     def calculate_chi_square_for_dataframe(self, df):
         """
-        Calculate Chi-square statistics for each row in a Dataframe.
-        :param df: Dataframe containing observed frequencies for each category.
-        :return results: DataFrame containing Chi-square statistics and p-values for each row.
+        Calculates a Chi-square goodness-of-fit statistic for each book title,
+        comparing the observed reading cycle counts against an ideal 1:1:3:1
+        (Listen:Read:Quiz:Practice Recording) ratio.
+
+        :param df: DataFrame with Listen, Read, Quiz, and Practice Recording columns.
+        :return results: DataFrame with Title, Chi-square, and P-value columns.
         """
         expected_values = [1, 1, 3, 1]
-        result_list = []  # Use a list to store results
+        result_list = []
 
         for idx, row in df[['Listen', 'Read', 'Quiz', 'Practice Recording']].iterrows():
             observed_values = row.tolist()
             chi2, p_value, _, _ = chi2_contingency([observed_values, expected_values], correction=False)
             result_list.append({'Title': idx, 'Chi-square': chi2, 'P-value': p_value})
 
-        results = pd.DataFrame(result_list)  # Convert the list to a DataFrame
-        return results
+        return pd.DataFrame(result_list)
 
     def plot_p_values(self, df, summary_df, name):
         """
-        Plot P-values to show adherence to a 'model' RAZ reading cycle.
-        :param df: DataFrame with Chi-square and P-value results.
-        :param summary_df: DataFrame with summary data.
-        :return None: (plots the graph).
-        """
+        Produces a line chart of reading cycle quality over time and a bar chart
+        of the five most recent books, then saves both as PNG files.
 
-        # Line graph long term history
-        line = plt.plot(summary_df['Date'].tolist()[::-1], df['P-value'].tolist()[::-1])
+        :param df: DataFrame with Chi-square and P-value results.
+        :param summary_df: DataFrame with summary data (provides dates for x-axis).
+        :param name: Student name used in chart titles.
+        """
+        plt.plot(summary_df['Date'].tolist()[::-1], df['P-value'].tolist()[::-1])
         plt.title(f"{name}'s RAZ Reading Cycles")
         plt.xticks(summary_df['Date'].tolist()[::-10])
         plt.ylabel('Reading Cycle Quality')
@@ -383,83 +366,100 @@ class Plots:
         plt.savefig('line.png')
         plt.clf()
 
-        # Bar graph
-        bar = plt.bar(x=np.arange(len(df['Title'].iloc[0:5])), height='P-value', data=df[0:5])
+        plt.bar(x=np.arange(len(df['Title'].iloc[0:5])), height='P-value', data=df[0:5])
         plt.title(f"{name}'s RAZ Reading Cycles")
         plt.ylabel('Reading Cycle Quality')
         plt.xticks(np.arange(5), summary_df.index[0:5], ha='right', rotation=45, fontsize=10)
         plt.yticks([0.2, 0.5, 0.8], ['Needs Improvement', 'Not Bad', 'Great RAZ Cycle!'])
         plt.savefig('bar.png')
         plt.clf()
-        pass
 
     def plot_tab(self, summary_df):
+        """
+        Renders the five most recent book titles and their cycle counts as a
+        standalone table figure and saves it as 'tab.png'.
 
+        :param summary_df: DataFrame with reading cycle summary data.
+        """
+        table_data = summary_df.transpose().iloc[:, :5]
+        # Exclude the 'Date' row — only show cycle step counts
+        row_labels = table_data.index[:-1].tolist()
+        cell_values = table_data.values[:-1]
+        col_labels = [str(c) for c in table_data.columns]
 
-        # Table
-        table_data = summary_df.transpose().iloc[:, :5]  # Transpose the summary_df for table
-        # print(table_data.to_string())
-        tab = plt.table(cellText=table_data.values[:-1],  # Exclude the last row (which contains dates)
-                        rowLabels=table_data.index[:-1],
-                        cellLoc='center',
-                        loc='right',
-                        bbox=[0, -1, 1, 0.5],
-                        colLabels=None)
+        fig, ax = plt.subplots(figsize=(10, 2.5))
+        ax.axis('off')
+        tab = ax.table(
+            cellText=cell_values,
+            rowLabels=row_labels,
+            colLabels=col_labels,
+            cellLoc='center',
+            loc='center'
+        )
         tab.auto_set_font_size(False)
-        plt.subplots_adjust(left=0.274, bottom=0.488, right=0.988, top=0.942)
+        tab.set_fontsize(10)
+        tab.auto_set_column_width(col=list(range(len(col_labels))))
         plt.tight_layout()
-        plt.savefig('tab.png')
+        plt.savefig('tab.png', bbox_inches='tight')
         plt.clf()
-        pass
+        plt.close(fig)
 
-class FPDF(FPDF):
+
+class ReportPDF(FPDF):
+    """FPDF subclass that adds a standard header, footer, images, and tables
+    to a student reading report PDF."""
+
+    def __init__(self, teacher_name, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.teacher_name = teacher_name
 
     def header(self):
         self.set_font("Arial", "U", 16)
-        self.cell(0, 5, "Mr. Everett's RAZ toolkit student report", align="C", border=0)
-        # self.set_xy(10, 30)
-        return
+        self.cell(0, 5, f"{self.teacher_name}'s RAZ Toolkit Student Report", align="C", border=0)
 
     def footer(self):
         self.set_y(-15)
-        pageNum = self.page_no()
-        self.cell(0, 10, str(pageNum), align="R")
-        return
+        self.cell(0, 10, str(self.page_no()), align="R")
 
     def add_image(self, image_path, x, y, w, h):
+        """
+        Places an image on the current page and advances the cursor below it.
+
+        :param image_path: Path to the image file.
+        :param x, y: Position on the page in mm.
+        :param w, h: Width and height in mm.
+        """
         self.image(image_path, x, y, w, h)
-        # Move the cursor to the correct position after the image
-        self.set_y(y + h + 10)  # Adjust 10 as needed for spacing
+        self.set_y(y + h + 10)
 
     def create_table(self, dataframe):
+        """
+        Renders a DataFrame as a bordered table in the PDF, including the index.
+
+        :param dataframe: DataFrame to render.
+        """
         self.set_font('Arial', 'B', 12)
-        col_width = self.w / (len(dataframe.columns) + 2)  # +2 to account for the index column
+        col_width = self.w / (len(dataframe.columns) + 2)
         row_height = self.font_size * 1.5
 
-        # Table header with index column
         self.cell(col_width, row_height, 'Index', border=1)
         for column in dataframe.columns:
             self.cell(col_width, row_height, column, border=1)
         self.ln(row_height)
 
-        # Table rows
         self.set_font('Arial', '', 12)
         for idx, row in dataframe.iterrows():
             max_height = 0
             cell_data = [str(idx)] + [str(item) for item in row]
             x_start = self.get_x()
             y_start = self.get_y()
-            cell_height = []
 
-            # Calculate the height needed for each cell and find the max height
             for item in cell_data:
                 self.multi_cell(col_width, row_height, item, border=0)
-                cell_height.append(self.get_y() - y_start)
                 max_height = max(max_height, self.get_y() - y_start)
                 self.set_xy(x_start + col_width, y_start)
                 x_start += col_width
 
-            # Print each cell again with the calculated max height
             x_start = self.get_x() - col_width * len(cell_data)
             for i, item in enumerate(cell_data):
                 self.multi_cell(col_width, row_height, item, border=1)
@@ -468,190 +468,207 @@ class FPDF(FPDF):
             self.ln(max_height)
 
 
-def student_data(user='Everett302', pword='gtyhps302'):
-    d = Driver()
-    d.login(user, pword)
-    names = d.get_student_list()
-    counter = 0
-    slackers = []
-    pdf = FPDF("P", "mm", "A4")
+def student_data(username, password, teacher_name="Teacher"):
+    """
+    Generates a per-student PDF report showing reading cycle quality charts and
+    a summary table of recent books.
+
+    Prompts the user to select students by number from the printed roster, then
+    scrapes and processes each selected student's activity data before writing
+    the combined report to a dated PDF file.
+
+    :param username: Reading A-Z account username.
+    :param password: Reading A-Z account password.
+    :param teacher_name: Name used in the PDF header.
+    """
+    driver = Driver()
+    driver.login(username, password)
+    names = driver.get_student_list()
+    pdf = ReportPDF(teacher_name, "P", "mm", "A4")
 
     def process_student(num):
-        d.navigate_to_student_activity_page(num)
-        cycle_data = d.get_cycle_data()
+        driver.navigate_to_student_activity_page(num)
+        cycle_data = driver.get_cycle_data()
 
-        data_thingy = DataHandler()
-        clean, decodable = data_thingy.reading_cycle_cleaner(cycle_data)
-        summaries = data_thingy.summarize_titles(clean)
-        visualize_data = Plots()
-        results_df = visualize_data.calculate_chi_square_for_dataframe(summaries)
-        visualize_data.plot_p_values(results_df, summaries, names.iloc[num]['Name'])
+        student_name = names.iloc[num]['Name']
+        handler = DataHandler()
+        clean, decodable = handler.reading_cycle_cleaner(cycle_data)
+        summaries = handler.summarize_titles(clean)
 
+        visualizer = Plots()
+        results_df = visualizer.calculate_chi_square_for_dataframe(summaries)
+        visualizer.plot_p_values(results_df, summaries, student_name)
+
+        # Page 1: bar chart of 5 most recent books + leveled reader summary table
         pdf.add_page()
-        pdf.set_font("Arial", "", 12)
+        pdf.set_font("Arial", "B", 14)
         pdf.set_xy(10, 10)
-        pdf.cell(len(names.iloc[num]['Name']) * 2.5, 6, names.iloc[num]['Name'], 1)
-        # pdf.image('line.png', w=150, x=30, y=20)
-        pdf.add_image('bar.png', w=150, x=30, y=10, h=150)
+        pdf.cell(0, 8, student_name)
+        pdf.add_image('bar.png', w=165, x=20, y=22, h=115)
         pdf.create_table(summaries[0:5])
-        if len(decodable) > 0:
-            decodable_summaries = data_thingy.summarize_titles(decodable)
-            pdf.create_table(decodable_summaries[0:5])
-            # visualize_data.plot_tab(decodable_summaries)
-            # pdf.image('tab.png', w=150, x=30, y=200)
 
-    os.system('osascript -e \'tell application "Terminal" to activate\'')
+        # Page 2: line chart of reading quality over time + decodable reader section
+        pdf.add_page()
+        pdf.set_font("Arial", "B", 14)
+        pdf.set_xy(10, 10)
+        pdf.cell(0, 8, f"{student_name} \u2014 Reading History")
+        pdf.add_image('line.png', w=165, x=20, y=22, h=115)
+
+        if len(decodable) > 0:
+            decodable_summaries = handler.summarize_titles(decodable)
+            pdf.set_font("Arial", "B", 12)
+            pdf.cell(0, 8, "Decodable Reader Activity")
+            visualizer.plot_tab(decodable_summaries)
+            pdf.add_image('tab.png', w=165, x=20, y=pdf.get_y() + 4, h=55)
+            pdf.create_table(decodable_summaries[0:5])
+
     print(names)
     student_list = []
-    user_input = input("Input student number to select to create report\n")
+    user_input = input("Input student number to select for a report: ")
     student_list.append(int(user_input))
+
     while user_input.upper() != 'Q':
         print(names)
-        user_input = input("Input another student number to select to create another report, or q to quit and generate reports\n")
+        user_input = input(
+            "Input another student number to add to the report, or 'Q' to finish and generate: ")
         if user_input.upper() == 'Q':
             break
-        else:
-            try:
-                student_list.append(int(user_input))
-            except ValueError:
-                print("Invalid Student Number\n")
+        try:
+            student_list.append(int(user_input))
+        except ValueError:
+            print("Invalid student number.")
 
-    for s in student_list:
-        process_student(s)
+    for student_num in student_list:
+        process_student(student_num)
 
-
-    for slacker in slackers:
-        print(f'Data for {slacker} not found')
-
-    print(f'{counter} student reports created')
-    pdf.output(f'{datetime.date.today()} {user} Report.pdf')
-    print("Student Data report complete")
+    pdf.output(f'{datetime.date.today()}_{username}_Report.pdf')
+    print("Student data report complete.")
+    driver.quit()
 
 
-def class_data(user='Everett302', pword='gtyhps302'):
-    d = Driver()
-    d.login(user, pword)
-    j = d.get_student_accuracy_data(d.get_student_list())
-    print(j)
+def class_data(username, password):
+    """
+    Collects the skills accuracy score for every student in the class and writes
+    the results to a dated CSV file in the parent directory.
 
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    parent_dir = os.path.dirname(current_dir)
-    file_path = os.path.join(parent_dir, f'{datetime.date.today()}_{user}_Accuracy_Report.csv')
-    j.to_csv(file_path, index=False)
+    :param username: Reading A-Z account username.
+    :param password: Reading A-Z account password.
+    """
+    driver = Driver()
+    driver.login(username, password)
+    results = driver.get_student_accuracy_data(driver.get_student_list())
+    print(results)
 
-    print(f'{datetime.date.today()}_{user}_Accuracy_Report.csv Created')
-    d.quit()
+    parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    file_path = os.path.join(parent_dir, f'{datetime.date.today()}_{username}_Accuracy_Report.csv')
+    results.to_csv(file_path, index=False)
+
+    print(f'{datetime.date.today()}_{username}_Accuracy_Report.csv created.')
+    driver.quit()
 
 
 def activity_sorting(data):
+    """
+    Converts the 'Login Time' column from a human-readable duration string to a
+    Timedelta and sorts the DataFrame from shortest to longest session.
+
+    :param data: Activity DataFrame with a 'Login Time' column.
+    :return data: Sorted DataFrame with Timedelta values in 'Login Time'.
+    """
     data['Login Time'] = data['Login Time'].apply(time_delta_to_minutes)
-    data = data.sort_values('Login Time', ascending=True)
-    return data
+    return data.sort_values('Login Time', ascending=True)
 
 
 def time_delta_to_minutes(delta_str):
+    """
+    Parses a human-readable duration string (e.g. '1d 2h 30m') into a Timedelta.
+
+    :param delta_str: Duration string composed of days (d), hours (h), and/or minutes (m).
+    :return: pandas Timedelta equivalent to the parsed duration.
+    """
     parts = delta_str.split()
     total_minutes = 0
     for part in parts:
         if part.endswith('d'):
-            total_minutes += int(part[:-1]) * 24 * 60  # Convert days to minutes
+            total_minutes += int(part[:-1]) * 24 * 60
         elif part.endswith('h'):
-            total_minutes += int(part[:-1]) * 60  # Convert hours to minutes
+            total_minutes += int(part[:-1]) * 60
         elif part.endswith('m'):
-            total_minutes += int(part[:-1])  # Add minutes
-    time = pd.to_timedelta(total_minutes, unit='m')
-    return time
+            total_minutes += int(part[:-1])
+    return pd.to_timedelta(total_minutes, unit='m')
 
 
-def weekly_readers(user='Everett302', pwd='gtyhps302'):
-    d = Driver()
-    d.login(user, pwd)
-    activity = d.get_weekly_readers()
+def weekly_readers(username, password):
+    """
+    Pulls the past 7 days of class activity and produces a summary CSV indicating
+    whether each student has met the weekly reading goal (2 hours of total
+    interaction) and the recording goal (3 practice recordings).
+
+    Also prints the list of students who met the time goal and the top 5 by time.
+
+    :param username: Reading A-Z account username.
+    :param password: Reading A-Z account password.
+    """
+    driver = Driver()
+    driver.login(username, password)
+    activity = driver.get_weekly_readers()
     sorted_data = activity_sorting(activity)
-    activity['Practice Recording'] = activity['Practice Recording'].apply(lambda x: '0' if x == '-' else x)
+    activity['Practice Recording'] = activity['Practice Recording'].apply(
+        lambda x: '0' if x == '-' else x)
 
-    # Define the time duration of 2 hours and 20 minutes
-    duration = pd.Timedelta(hours=2, minutes=0)
-    weekly_data = activity.iloc[:,[0]].copy()
-    weekly_data.loc[:,'Date'] = pd.to_datetime('today').normalize()
+    goal_duration = pd.Timedelta(hours=2)
+    weekly_data = activity.iloc[:, [0]].copy()
+    weekly_data.loc[:, 'Date'] = pd.to_datetime('today').normalize()
+    weekly_data.loc[:, 'Time Completed'] = sorted_data['Login Time'].apply(
+        lambda x: 'Yes' if x >= goal_duration else 'No')
+    weekly_data.loc[:, 'Recording Completed'] = activity['Practice Recording'].apply(
+        lambda x: 'Yes' if int(x) >= 3 else 'No')
+    weekly_data.loc[:, 'Time Debt'] = sorted_data['Login Time'].apply(
+        lambda x: goal_duration - x if x < goal_duration else 'None')
 
+    top_readers = sorted_data.tail(5)
+    good_readers = sorted_data[sorted_data['Login Time'] >= goal_duration]
 
-    # Create 'Time Completed' column based on condition
-    weekly_data.loc[:,'Time Completed'] = activity['Login Time'].apply(lambda x: 'Yes' if x >= duration else 'No')
+    print("This week's students who met the reading goal:")
+    print(good_readers.iloc[:, [0]].to_string(index=False), '\n')
+    print("This week's top 5 readers:")
+    print(top_readers.iloc[:, [0]].to_string(index=False), '\n')
 
-    # Create 'Recording Completed' column based on condition
-    weekly_data.loc[:,'Recording Completed'] = activity['Practice Recording'].apply(lambda x: 'Yes' if int(x) >= 3 else 'No')
-
-    weekly_data.loc[:,'Time Debt'] = activity['Login Time'].apply(lambda x: duration - x if x < duration else 'None')
-
-    # weekly_data['Time Completed'] = activity['Login Time'].apply(lambda x: 'Yes' if x >= duration else 'No')
-    # weekly_data['Recordings Completed'] = activity['Practice Recording'].apply(lambda x: 'Yes' if int(x) >= 3  else 'No')
-
-    print("This week's Good RAZ readers are...")
-
-    # print(goods['Students (27)'].to_string())
-    tops = sorted_data.tail(5)
-    goods = sorted_data[sorted_data['Login Time'] >= duration]
-    print(goods.iloc[:, [0]].to_string(index=False),'\n\n\n')
-
-    print("This week's TOP RAZ readers are!")
-    print(tops.iloc[:, [0]].to_string(index=False),'\n\n')
-    # print(tops['Students (27)'].to_string())
-
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    parent_dir = os.path.dirname(current_dir)
-    file_path = os.path.join(parent_dir, f'{datetime.date.today()}_{user}_Weekly_Report.csv')
+    parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    file_path = os.path.join(parent_dir, f'{datetime.date.today()}_{username}_Weekly_Report.csv')
     weekly_data.to_csv(file_path, index=False)
-    print(f'{datetime.date.today()}_{user}_Weekly_Report.csv Created')
+    print(f'{datetime.date.today()}_{username}_Weekly_Report.csv created.')
+    driver.quit()
+
 
 def program():
     """
-    Main function
-    :return None:
+    Interactive command-line entry point. Prompts for credentials and the
+    desired report type, then delegates to the appropriate function.
     """
-
-    print('-' * 10, "Welcome to Mr. Everett's RAZ data toolkit", '-' * 10)
-    username = input("Input username:\n")
-    password = input("Input password:\n")
-    print("'C' for whole CLASS skills accuracy data over the last 30 days,\n"
-          # "'I' for individual student data,\n",
-          "or 'W' for WEEKLY time (2 hours over 7*24hrs) and 3 recordings check\n",
-          # " *"*8, "WARNING", " *"*8, "\n",
-          # "'I' for individual student data takes about 1 minute per student selected\n",
-          # "The process is also prone to stalling if internet connection is unstable.",
-          # "It will export a PDF with reports for each student for the selected students"
-          )
-    user_input1 = input()
+    print('-' * 10, "Welcome to the RAZ Data Toolkit", '-' * 10)
+    username = input("Input username: ")
+    password = input("Input password: ")
+    print(
+        "'C' — Class skills accuracy report (last 30 days)\n"
+        "'W' — Weekly reading time and recording check\n"
+        "'I' — Individual student reading cycle PDF report"
+    )
+    user_input = input().strip().upper()
 
     try:
-        if user_input1.upper() == 'C':
-            class_data(username, password) if username.strip() else class_data()
-            # os.system('osascript -e \'tell application "Terminal" to activate\'')
-        elif user_input1.upper() == 'I':
-            student_data(username, password) if username.strip() else student_data()
-            # os.system('osascript -e \'tell application "Terminal" to activate\'')
-        elif user_input1.upper() == 'W':
-            weekly_readers(username, password) if username.strip() else weekly_readers()
-            # os.system('osascript -e \'tell application "Terminal" to activate\'')
+        if user_input == 'C':
+            class_data(username, password)
+        elif user_input == 'I':
+            student_data(username, password)
+        elif user_input == 'W':
+            weekly_readers(username, password)
+        else:
+            print("Unrecognized option. Please enter C, W, or I.")
     except ValueError as ve:
-        print(f"Value Error: {ve}")
-    return "Program Complete"
-
-
-title_all = ['Are You a Quitter?', 'Barb and Her Car', 'The Bee and the Flea', 'Big Bad Bat', 'Bob and Nell', 'Boxes and Foxes',
-        'Bub and the Nut', 'Chase and Chet', 'Chris the Chef', 'Click, Cluck, and Quack', 'The Clown Who Lost Her Smile',
- 'The Club', 'Dan the Tan Man', 'Did It Fit?', 'Don and Dots', 'The Fat Cat', 'A Fat Hat', 'Fixed', 'Fran Goes to the Prom',
- 'Fun at Branch Ranch', 'Get the Gag', 'Get the Pets', 'The Girl Who Twirled', 'Goats and Crows', 'Grand Slam Tennis', 'Have You Ever Seen a Fox?',
- 'Hot at the Dam', 'I Can Hop', 'Jake and Gail Go to Spain', 'Jazz with Jill', 'Jig, Jag, and Jog', 'Jill and Bill', 'JoJo Gets a Yo-Yo',
- 'Kate and Jake', 'The Kind Knight', 'The King Lost His Ring', 'Kit and Kim Are Kin', 'Lil, Sal, and Bill', 'The Mare and the Hare',
- 'Midge Gets a Pet', 'The Mutt and the Bug', 'My Pug Has Fun', 'Nan and Pap', 'A Nap and a Map', "Nat's Cat", 'The Nice Mice',
- 'No More Sad Tunes', 'Phone Photos', 'Planet Blip Blop', 'The Ramp', 'Red Hen and Rod Rat', 'The Robin', 'Rose the Mole', 'Sam and the Sap',
- 'The Shell Shop', 'The Show', 'Skating and Hopping', 'The Storm', 'Swiss Fun Run', 'A Tap and a Pat', 'Ten Pets', 'Thad and Thelma',
- 'The Pin with a Tin Fin', 'The Tot and the Pot', 'A Toy for Roy', 'Trip to the City', 'Vin and Val', 'Whisker Bill', 'Win a Wig', 'Wrap It Up',
- 'Yum, Yum Yams', 'The Zim-Zam Man']
+        print(f"Value error: {ve}")
 
 
 if __name__ == '__main__':
     program()
-    input("Press any key to exit")
-    exit()
+    input("Press Enter to exit.")
